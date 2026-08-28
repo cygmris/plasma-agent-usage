@@ -6,10 +6,19 @@
     grok (xAI) provider adapter — pure data logic, no side effects.
     Importable from Node (unit tests) and from QML.
 
-    source = "local": grok has NO usage/quota endpoint at all (the binary's
-    /v1/* paths are inference only; its own /usage modal reads local totals).
-    So this adapter shows SPEND, not a percentage — there is no denominator to
-    divide by, and inventing one would be a fabricated number on screen.
+    source = "local": two local sources, no network.
+      1. The weekly credit percentage the SERVER computed, which grok writes to
+         ~/.grok/logs/unified.jsonl as `billing: fetched credits config`
+         (creditUsagePercent + currentPeriod + subscriptionTier). Same class of
+         data as Claude's and Codex's official endpoints.
+         It only refreshes WHILE grok runs, so the reading's age travels with it
+         and a stale one says so on screen.
+      2. Spend and tokens, summed from turn_completed events. Shown as stats
+         (no denominator, so no bar) alongside the percentage.
+
+    🔴 Do NOT conclude "grok has no quota" from "the binary exposes no usage
+    endpoint" — that inference was made on 2026-08-28 and was wrong. The
+    percentage was in the log all along, just not behind an HTTP path.
 
     The ProviderController runs `credentialCmd` (the python3 helper), feeds its
     stdout to `parseCredential`, and — when ok — re-feeds the SAME stdout to
@@ -82,6 +91,37 @@ function formatTokens(n) {
     return String(Math.round(v));
 }
 
+// STALE_MINUTES：超过这么久没刷新就在界面上标出来。
+// 实测 grok 运行时每 10~20 分钟写一条，取 45 分钟——
+// 既不会因为一次正常的间隔就报警，也不会让一个几小时前的数冒充现在。
+var STALE_MINUTES = 45;
+
+function isStaleReading(credits) {
+    var age = credits ? credits.ageMinutes : null;
+    return typeof age === "number" && age >= STALE_MINUTES;
+}
+
+// formatAge(190) -> "3h 10m ago"
+function formatAge(minutes) {
+    var m = Number(minutes);
+    if (isNaN(m) || m < 0) return "";
+    if (m < 60) return m + "m ago";
+    var h = Math.floor(m / 60);
+    var rest = m % 60;
+    if (h < 24) return h + "h " + rest + "m ago";
+    return Math.floor(h / 24) + "d " + (h % 24) + "h ago";
+}
+
+// periodLabel 把 grok 的结算周期常量翻成界面文案。
+// 认不出来就说 "Credits" 而不是硬猜成 "Weekly"——
+// 说错周期比不说周期糟：用户会照着一个不存在的重置时间安排。
+function periodLabel(periodType) {
+    if (periodType === "USAGE_PERIOD_TYPE_WEEKLY") return "Weekly (credits)";
+    if (periodType === "USAGE_PERIOD_TYPE_MONTHLY") return "Monthly (credits)";
+    if (periodType === "USAGE_PERIOD_TYPE_DAILY") return "Daily (credits)";
+    return "Credits";
+}
+
 function bucketByKey(buckets, key) {
     var list = buckets || [];
     for (var i = 0; i < list.length; i++) {
@@ -136,16 +176,38 @@ function parseUsage(httpStatus, responseText, getHeader, credState) {
         ));
     }
 
+    var credits = data.credits;
+    var windows = [];
+    if (credits && typeof credits.percent === "number") {
+        windows.push(Usage.makeWindow(
+            "credits",
+            periodLabel(credits.periodType),
+            credits.percent,
+            credits.periodEnd || null
+        ));
+        // 读数太旧就说出来。这个百分比只在 grok 运行时刷新，
+        // grok 停了它就冻在那儿——把一个昨天的数当成现在的，
+        // 比不显示更糟。
+        if (isStaleReading(credits)) {
+            stats.unshift(Usage.makeStat(
+                "⚠ Credits reading",
+                formatAge(credits.ageMinutes),
+                "grok has not run since; the percentage may be behind"
+            ));
+        }
+    }
+
     var today = bucketByKey(data.buckets, "today");
 
     return Usage.makeModel(id, Object.assign({}, base, {
         state: Usage.STATE.ok,
         plan: data.tierLabel || plan,
-        // windows 保持空：grok 没有配额，画进度条就是在用图形说一句没依据的话。
-        windows: [],
+        windows: windows,
         models: [],
         stats: stats,
-        compact: today ? formatUsd(today.costUsd) : "",
+        // 有百分比时紧凑态交给 windows 渲染（与 Claude/Codex 一致，环形/竖条都能画）；
+        // 拿不到百分比才退回显示今日花费。
+        compact: windows.length > 0 ? "" : (today ? formatUsd(today.costUsd) : ""),
         lastSuccess: Date.now()
     }));
 }

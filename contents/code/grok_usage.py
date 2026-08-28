@@ -4,17 +4,26 @@
 #
 # 聚合 grok CLI（xAI）的本地用量，输出 JSON 给挂件。**零网络请求。**
 #
-# 🔴 为什么是本地聚合而不是查端点：grok 二进制里没有任何 usage/quota 查询
-# 接口（/v1/* 全是推理路径），它自己的 /usage 面板读的也是本地累计。
-# 所以这里不存在「复用 CLI 的 OAuth 去打私有接口」那种 ToS 风险 —— 没有接口可打。
+# 两个数据源，都在本地，都不发网络请求：
 #
-# 数据源：~/.grok/sessions/**/updates.jsonl 里的 turn_completed 事件，
-# 每条带 usage.costUsdTicks 与 usage.modelUsage。
-# 刻度不是猜的：grok 二进制里写着 "(1 USD = 10^10 ticks)"。
+# ① **配额百分比**（主）：~/.grok/logs/unified.jsonl 里
+#    `billing: fetched credits config` 那条的 ctx.config.creditUsagePercent，
+#    同条还带 currentPeriod（周结算期起止）与 ctx.subscriptionTier。
+#    这是**服务端算好的**百分比，与 Claude/Codex 的官方端点同级。
+#    ⚠️ 它只在 grok 运行时刷新（实测每 10~20 分钟一条），grok 不跑就不更新，
+#       所以必须把读数时刻一并带出去，让界面能说「这是几点的数」。
+#    ⚠️ 该日志会轮转（实测只留一天多），只取**最后一条**，取不到就降级。
+#
+# ② **花费与 tokens**（辅）：~/.grok/sessions/**/updates.jsonl 的 turn_completed
+#    事件，每条带 usage.costUsdTicks 与 usage.modelUsage。
+#    刻度不是猜的：grok 二进制里写着 "(1 USD = 10^10 ticks)"。
+#
+# 🔴 别再从「二进制里没有 usage 端点」推出「grok 没有配额」——
+#    2026-08-28 就是这么推错的。百分比一直在日志里，只是不在 HTTP 路径里。
 #
 # 输出契约（见 design.md）：
-#   { ok, account, tierLabel, buckets:[{key,costUsd,tokens,calls}],
-#     models:[{id,costUsd,calls}], scannedBytes }
+#   { ok, account, tierLabel, credits:{percent,periodStart,periodEnd,asOf,ageMinutes}|null,
+#     buckets:[{key,costUsd,tokens,calls}], models:[{id,costUsd,calls}], scannedBytes }
 #   或 { ok: false, reason: "no-grok" }
 #
 # 环境变量（仅供测试）：GROK_HOME、GROK_USAGE_CACHE。
@@ -22,7 +31,7 @@
 import json
 import os
 import sys
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 # 1 USD = 10^10 ticks —— grok 二进制里的原话，不是推算。
 TICKS_PER_USD = 10_000_000_000
@@ -36,6 +45,9 @@ cache_path = os.environ.get("GROK_USAGE_CACHE") or os.path.join(
 
 CACHE_VERSION = 1
 WEEK_DAYS = 7
+
+# 只读日志末尾这么多字节。整个文件实测 4 MB，而我们只要最后一条 billing 记录。
+LOG_TAIL_BYTES = 512 * 1024
 
 
 def emit(obj):
@@ -56,6 +68,54 @@ def account_email():
         if isinstance(entry, dict) and entry.get("email"):
             return entry["email"]
     return ""
+
+
+def read_credits():
+    """从 unified.jsonl 末尾取最后一条 billing 记录。取不到返回 None。"""
+    path = os.path.join(grok_home, "logs", "unified.jsonl")
+    try:
+        size = os.stat(path).st_size
+        with open(path, "rb") as f:
+            f.seek(max(0, size - LOG_TAIL_BYTES))
+            tail = f.read()
+    except OSError:
+        return None, ""
+
+    tier = ""
+    found = None
+    for raw in tail.split(b"\n"):
+        if b"creditUsagePercent" not in raw:
+            continue
+        try:
+            rec = json.loads(raw)
+            cfg = rec["ctx"]["config"]
+            pct = float(cfg["creditUsagePercent"])
+        except Exception:
+            continue
+        # 只留最后一条：日志是追加写的，越靠后越新。
+        found = (rec, cfg, pct)
+        tier = rec.get("ctx", {}).get("subscriptionTier") or tier
+    if not found:
+        return None, tier
+
+    rec, cfg, pct = found
+    period = cfg.get("currentPeriod") or {}
+    as_of = rec.get("ts") or ""
+    age_min = None
+    try:
+        t = datetime.fromisoformat(as_of.replace("Z", "+00:00"))
+        age_min = int((datetime.now(timezone.utc) - t).total_seconds() // 60)
+    except Exception:
+        pass
+
+    return {
+        "percent": pct,
+        "periodStart": period.get("start") or cfg.get("billingPeriodStart") or "",
+        "periodEnd": period.get("end") or cfg.get("billingPeriodEnd") or "",
+        "periodType": period.get("type") or "",
+        "asOf": as_of,
+        "ageMinutes": age_min,
+    }, tier
 
 
 def load_cache():
@@ -205,10 +265,15 @@ def main():
                     w["cost"] += m.get("cost", 0)
                     w["calls"] += m.get("calls", 0)
 
+    credits, tier = read_credits()
+
     emit({
         "ok": True,
         "account": account_email(),
-        "tierLabel": "Grok Build",
+        # 套餐名用日志里的 subscriptionTier（实测 "SuperGrok Heavy"）。
+        # 取不到才退回产品名，不编一个等级出来。
+        "tierLabel": tier or "Grok Build",
+        "credits": credits,
         "buckets": [
             {
                 "key": k,

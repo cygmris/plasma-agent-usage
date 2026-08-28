@@ -176,6 +176,46 @@ test("非 turn_completed 的行不计数", () => {
     rmSync(home, { recursive: true, force: true });
 });
 
+test("从 unified.jsonl 末尾读出 credits，只取最后一条", () => {
+    const home = makeHome();
+    const cache = join(home, "cache.json");
+    writeFileSync(updatesPath(home), turnLine(nowSec, 10000000000) + "\n");
+    mkdirSync(join(home, "logs"), { recursive: true });
+    const rec = (ts, pct) => JSON.stringify({
+        ts, src: "shell", pid: 1, lvl: "info", msg: "billing: fetched credits config",
+        ctx: {
+            config: {
+                creditUsagePercent: pct,
+                currentPeriod: { type: "USAGE_PERIOD_TYPE_WEEKLY", start: "2026-08-23T15:02:43Z", end: "2026-08-30T15:02:43Z" }
+            },
+            subscriptionTier: "SuperGrok Heavy"
+        }
+    });
+    writeFileSync(join(home, "logs", "unified.jsonl"),
+        rec("2026-08-28T10:00:00.000Z", 60) + "\n" +
+        JSON.stringify({ ts: "2026-08-28T10:05:00.000Z", msg: "unrelated" }) + "\n" +
+        rec("2026-08-28T12:00:00.000Z", 72) + "\n");
+
+    const res = runHelper(home, cache);
+    assert.equal(res.credits.percent, 72, "应取最后一条，不是第一条");
+    assert.equal(res.credits.periodType, "USAGE_PERIOD_TYPE_WEEKLY");
+    assert.equal(res.credits.periodEnd, "2026-08-30T15:02:43Z");
+    assert.equal(res.tierLabel, "SuperGrok Heavy");
+    assert.ok(typeof res.credits.ageMinutes === "number", "要带读数时刻的年龄");
+    rmSync(home, { recursive: true, force: true });
+});
+
+test("没有日志时 credits 为 null，花费照常", () => {
+    const home = makeHome();
+    const cache = join(home, "cache.json");
+    writeFileSync(updatesPath(home), turnLine(nowSec, 10000000000) + "\n");
+    const res = runHelper(home, cache);
+    assert.equal(res.credits, null);
+    assert.equal(res.tierLabel, "Grok Build", "取不到套餐名才退回产品名");
+    assert.equal(bucket(res, "total").costUsd, 1);
+    rmSync(home, { recursive: true, force: true });
+});
+
 test("脚本里没有任何网络调用", () => {
     const src = readFileSync(HELPER, "utf8");
     for (const bad of ["urllib", "requests", "http.client", "socket", "curl"]) {
@@ -229,10 +269,11 @@ test("有输出但不是 JSON 判为错误（与「没装」区分开）", () =>
     assert.equal(m.state, STATE.error);
 });
 
-test("windows 恒为空 —— grok 没有配额，不许画进度条", () => {
+test("拿不到 credits 时才没有进度条，此时紧凑态退回今日花费", () => {
     const m = Grok.parseUsage(200, OK_JSON, null, {});
     assert.equal(m.windows.length, 0);
     assert.equal(m.models.length, 0);
+    assert.equal(m.compact, "$4.21");
 });
 
 test("stats 是三个桶 + 每个模型一行", () => {
@@ -244,8 +285,54 @@ test("stats 是三个桶 + 每个模型一行", () => {
     assert.equal(m.stats[3].label, "grok-4.6-build");
 });
 
-test("compact 是今日花费", () => {
-    assert.equal(Grok.parseUsage(200, OK_JSON, null, {}).compact, "$4.21");
+// ---- credits（服务端算好的周配额百分比）----
+
+function withCredits(extra) {
+    const base = JSON.parse(OK_JSON);
+    base.tierLabel = "SuperGrok Heavy";
+    base.credits = Object.assign({
+        percent: 72,
+        periodType: "USAGE_PERIOD_TYPE_WEEKLY",
+        periodStart: "2026-08-23T15:02:43Z",
+        periodEnd: "2026-08-30T15:02:43Z",
+        asOf: "2026-08-28T12:18:38Z",
+        ageMinutes: 15
+    }, extra || {});
+    return JSON.stringify(base);
+}
+
+test("有 credits 时画进度条，紧凑态交给 windows（与 Claude/Codex 一致）", () => {
+    const m = Grok.parseUsage(200, withCredits(), null, {});
+    assert.equal(m.windows.length, 1);
+    assert.equal(m.windows[0].percent, 72);
+    assert.equal(m.windows[0].label, "Weekly (credits)");
+    assert.equal(m.windows[0].resetAt, "2026-08-30T15:02:43Z");
+    assert.equal(m.compact, "", "有百分比时不该再塞一个花费数进紧凑态");
+    assert.equal(m.plan, "SuperGrok Heavy");
+});
+
+test("周期认不出来就说 Credits，不硬猜成 Weekly", () => {
+    const m = Grok.parseUsage(200, withCredits({ periodType: "USAGE_PERIOD_TYPE_SOMETHING_NEW" }), null, {});
+    assert.equal(m.windows[0].label, "Credits");
+});
+
+test("读数新鲜时不加过期提示", () => {
+    const m = Grok.parseUsage(200, withCredits({ ageMinutes: 15 }), null, {});
+    assert.ok(!m.stats.some(s => s.label.includes("Credits reading")), "15 分钟不该报警");
+    assert.equal(m.stats[0].label, "Today");
+});
+
+test("读数过期时在最前面标出来 —— 这个百分比只在 grok 跑着时才刷新", () => {
+    const m = Grok.parseUsage(200, withCredits({ ageMinutes: 190 }), null, {});
+    assert.equal(m.stats[0].label, "⚠ Credits reading");
+    assert.equal(m.stats[0].value, "3h 10m ago");
+    assert.equal(m.windows.length, 1, "过期不等于没有：百分比照常显示，只是注明时刻");
+});
+
+test("credits 为 null 时安静退回花费模式", () => {
+    const m = Grok.parseUsage(200, withCredits(null).replace(/"credits":\{[^}]*\}/, '"credits":null'), null, {});
+    assert.equal(m.windows.length, 0);
+    assert.equal(m.compact, "$4.21");
 });
 
 test("不足 1 分钱不显示成 $0.00 —— 花了 3 厘与没花是两件事", () => {

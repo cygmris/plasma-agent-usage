@@ -1,6 +1,6 @@
 # Agent Usage — KDE Plasma 6 Widget
 
-A KDE Plasma 6 panel widget that shows your **AI coding agent** usage side‑by‑side: **Claude Code**, **OpenAI Codex**, **Google Gemini CLI**, and **xAI grok (Grok Build)** — session/weekly limits, reset countdowns, per‑model breakdown, and spend.
+A KDE Plasma 6 panel widget that shows your **AI coding agent** usage side‑by‑side: **Claude Code**, **OpenAI Codex**, **Google Gemini CLI**, and **xAI grok** — session/weekly limits, reset countdowns, per‑model breakdown, and spend.
 
 ![Agent Usage on the KDE panel](screenshots/on-panel.png)
 
@@ -28,7 +28,8 @@ A KDE Plasma 6 panel widget that shows your **AI coding agent** usage side‑by�
 | **Codex** | `GET chatgpt.com/backend-api/wham/usage` | Official, server‑computed %. **ChatGPT‑subscription mode only** (API‑key mode has no usage endpoint). Reads `~/.codex/auth.json`. |
 | **Gemini** | Local request count (default) | **Estimate**: counts today's requests in `~/.gemini` logs ÷ daily tier cap. Requires **python3**. No network, ToS‑safe. |
 | **Gemini** | `retrieveUserQuota` endpoint (opt‑in) | Exact server %, **off by default**. ⚠️ Google forbids third‑party tools reusing the CLI's OAuth — **account‑suspension risk**. Enable only if you accept that. |
-| **grok** | Local spend totals | **Spend, not a quota** — grok has no usage endpoint at all, so there is no percentage to show and none is invented. Sums `turn_completed.usage` in `~/.grok/sessions/**/updates.jsonl` (incrementally, by byte offset). No network. Requires **python3**. |
+| **grok** | `~/.grok/logs/unified.jsonl` (server‑computed) | Weekly credit `%` + reset + plan tier, taken from the `billing: fetched credits config` line grok writes locally. Same class of data as Claude's endpoint, just read from disk. ⚠️ **Only refreshes while grok runs** — a reading older than 45 min is labelled on screen. |
+| **grok** | Local spend totals | Extra rows under the bar: today / last 7 days / all time cost + tokens + calls, and per‑model for the last 7 days. Sums `turn_completed.usage` in `~/.grok/sessions/**/updates.jsonl` incrementally by byte offset. No network. Requires **python3**. |
 
 ## Requirements
 
