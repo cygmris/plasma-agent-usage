@@ -20,6 +20,7 @@ import "adapters/ClaudeAdapter.js" as ClaudeAdapter
 import "adapters/CodexAdapter.js" as CodexAdapter
 import "adapters/GeminiAdapter.js" as GeminiAdapter
 import "adapters/GeminiEndpointAdapter.js" as GeminiEndpointAdapter
+import "adapters/GrokAdapter.js" as GrokAdapter
 import "lib/usage.js" as Usage
 
 PlasmoidItem {
@@ -88,13 +89,28 @@ PlasmoidItem {
         parseUsage: GeminiEndpointAdapter.parseUsage
     })
 
+    // Adapter object wrapping the imported GrokAdapter.js namespace (local source).
+    // grok has NO usage endpoint at all, so there is no endpoint variant to opt into.
+    readonly property var grokAdapter: ({
+        id: GrokAdapter.id,
+        displayName: GrokAdapter.displayName,
+        iconName: GrokAdapter.iconName,
+        source: GrokAdapter.source,
+        credentialCmd: GrokAdapter.credentialCmd,
+        parseCredential: GrokAdapter.parseCredential,
+        parseUsage: GrokAdapter.parseUsage
+    })
+
+    readonly property string grokScriptPath:
+        Qt.resolvedUrl("../code/grok_usage.py").toString().replace("file://", "")
+
     // Absolute path to the Gemini helper, for config.scriptPath injection.
     // DataSource runs a shell, so strip the file:// prefix to a local path.
     readonly property string geminiScriptPath:
         Qt.resolvedUrl("../code/gemini_count.py").toString().replace("file://", "")
 
     // ---- Controllers (one per enabled provider) ----
-    // This Spec ships the Claude, Codex and Gemini adapters.
+    // Claude, Codex, Gemini and grok.
 
     ProviderController {
         id: claudeController
@@ -125,6 +141,16 @@ PlasmoidItem {
         onModelChanged: root._refreshLastUpdate()
     }
 
+    ProviderController {
+        id: grokController
+        adapter: root.grokAdapter
+        config: ({
+            refreshInterval: Plasmoid.configuration.refreshInterval || 5,
+            scriptPath: root.grokScriptPath
+        })
+        onModelChanged: root._refreshLastUpdate()
+    }
+
     // Re-fetch immediately when the user toggles the endpoint opt-in, so the
     // adapter switch takes effect without waiting for the next interval.
     Connections {
@@ -138,6 +164,7 @@ PlasmoidItem {
         if (Plasmoid.configuration.enableClaude !== false) list.push(claudeController)
         if (Plasmoid.configuration.enableCodex !== false) list.push(codexController)
         if (Plasmoid.configuration.enableGemini !== false) list.push(geminiController)
+        if (Plasmoid.configuration.enableGrok !== false) list.push(grokController)
         return list
     }
 
@@ -215,10 +242,14 @@ PlasmoidItem {
     function launchGemini() {
         launcher.connectSource("bash -c 'cd $HOME && if command -v konsole >/dev/null; then konsole --hold -e bash -lc gemini; elif command -v gnome-terminal >/dev/null; then gnome-terminal -- bash -lc \"gemini; exec bash\"; elif command -v xfce4-terminal >/dev/null; then xfce4-terminal --hold -e \"bash -lc gemini\"; elif command -v xterm >/dev/null; then xterm -hold -e bash -lc gemini; fi &'")
     }
+    function launchGrok() {
+        launcher.connectSource("bash -c 'cd $HOME && if command -v konsole >/dev/null; then konsole --hold -e bash -lc grok; elif command -v gnome-terminal >/dev/null; then gnome-terminal -- bash -lc \"grok; exec bash\"; elif command -v xfce4-terminal >/dev/null; then xfce4-terminal --hold -e \"bash -lc grok\"; elif command -v xterm >/dev/null; then xterm -hold -e bash -lc grok; fi &'")
+    }
     // Dispatch the popup "login" action to the right launcher by provider id.
     function launchProvider(providerId) {
         if (providerId === "codex") root.launchCodex()
         else if (providerId === "gemini") root.launchGemini()
+        else if (providerId === "grok") root.launchGrok()
         else root.launchClaude()
     }
 
@@ -305,98 +336,105 @@ PlasmoidItem {
         implicitHeight: contentCol.implicitHeight + Kirigami.Units.largeSpacing * 2
         Layout.preferredHeight: Math.min(implicitHeight, Kirigami.Units.gridUnit * 48)
 
-        ColumnLayout {
-            id: contentCol
-            anchors.top: parent.top
-            anchors.left: parent.left
-            anchors.right: parent.right
+        // 🔴 内容超过上限时必须能滚，否则**静默裁掉**多出来的部分。
+        // 实测（2026-08-28）：接上第四家 provider 后，最后两行直接消失，
+        // 没有任何滚动条或提示 —— 界面上与「本来就没有那两行」一模一样。
+        // 高度仍由上面那条上限管（popup 不能长到屏幕外），这里只负责能看全。
+        PlasmaComponents.ScrollView {
+            anchors.fill: parent
             anchors.margins: Kirigami.Units.largeSpacing
-            spacing: Kirigami.Units.mediumSpacing
+            contentWidth: availableWidth
 
-            // Title
-            PlasmaComponents.Label {
-                text: root.tr("Agent Usage")
-                font.bold: true
-                font.pixelSize: Math.round(Kirigami.Theme.defaultFont.pixelSize * 1.3)
-            }
+            ColumnLayout {
+                id: contentCol
+                width: parent.width
+                spacing: Kirigami.Units.mediumSpacing
 
-            Rectangle {
-                Layout.fillWidth: true
-                height: 1
-                color: Kirigami.Theme.disabledTextColor
-                opacity: 0.3
-            }
-
-            // Placeholder when no provider enabled
-            PlasmaComponents.Label {
-                visible: root.controllers.length === 0
-                text: root.tr("Enable a provider in settings")
-                color: Kirigami.Theme.disabledTextColor
-                font.italic: true
-                Layout.fillWidth: true
-                wrapMode: Text.WordWrap
-            }
-
-            Repeater {
-                model: root.controllers
-
-                delegate: ColumnLayout {
-                    id: popupCell
-                    required property var modelData
-                    required property int index
-                    Layout.fillWidth: true
-                    spacing: Kirigami.Units.mediumSpacing
-
-                    ProviderPopupSection {
-                        Layout.fillWidth: true
-                        model: popupCell.modelData.model
-                        iconPath: root.iconPathFor(popupCell.modelData)
-                        trFn: root.tr
-                        onLoginRequested: root.launchProvider(popupCell.modelData.model ? popupCell.modelData.model.id : "claude")
-                    }
-
-                    // Separator between provider sections (not after the last)
-                    Kirigami.Separator {
-                        visible: popupCell.index < root.controllers.length - 1
-                        Layout.fillWidth: true
-                    }
-                }
-            }
-
-            // Rate limit warning (low refresh)
-            PlasmaComponents.Label {
-                visible: (Plasmoid.configuration.refreshInterval || 5) < 5
-                text: "⚠ " + root.tr("Values under 5 min may cause rate limiting")
-                font.pixelSize: Kirigami.Theme.smallFont.pixelSize
-                color: Kirigami.Theme.neutralTextColor
-                font.italic: true
-                Layout.fillWidth: true
-                wrapMode: Text.WordWrap
-            }
-
-            Item { Layout.fillHeight: true }
-
-            Rectangle {
-                Layout.fillWidth: true
-                height: 1
-                color: Kirigami.Theme.disabledTextColor
-                opacity: 0.3
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
+                // Title
                 PlasmaComponents.Label {
-                    text: root.lastUpdate !== ""
-                        ? root.tr("Updated:") + " " + root.lastUpdate
-                        : root.tr("Loading...")
-                    font.pixelSize: Kirigami.Theme.smallFont.pixelSize
-                    color: Kirigami.Theme.disabledTextColor
+                    text: root.tr("Agent Usage")
+                    font.bold: true
+                    font.pixelSize: Math.round(Kirigami.Theme.defaultFont.pixelSize * 1.3)
                 }
-                Item { Layout.fillWidth: true }
-                PlasmaComponents.Button {
-                    icon.name: "view-refresh"
-                    text: root.tr("Refresh")
-                    onClicked: root.refreshAll()
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    height: 1
+                    color: Kirigami.Theme.disabledTextColor
+                    opacity: 0.3
+                }
+
+                // Placeholder when no provider enabled
+                PlasmaComponents.Label {
+                    visible: root.controllers.length === 0
+                    text: root.tr("Enable a provider in settings")
+                    color: Kirigami.Theme.disabledTextColor
+                    font.italic: true
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                }
+
+                Repeater {
+                    model: root.controllers
+
+                    delegate: ColumnLayout {
+                        id: popupCell
+                        required property var modelData
+                        required property int index
+                        Layout.fillWidth: true
+                        spacing: Kirigami.Units.mediumSpacing
+
+                        ProviderPopupSection {
+                            Layout.fillWidth: true
+                            model: popupCell.modelData.model
+                            iconPath: root.iconPathFor(popupCell.modelData)
+                            trFn: root.tr
+                            onLoginRequested: root.launchProvider(popupCell.modelData.model ? popupCell.modelData.model.id : "claude")
+                        }
+
+                        // Separator between provider sections (not after the last)
+                        Kirigami.Separator {
+                            visible: popupCell.index < root.controllers.length - 1
+                            Layout.fillWidth: true
+                        }
+                    }
+                }
+
+                // Rate limit warning (low refresh)
+                PlasmaComponents.Label {
+                    visible: (Plasmoid.configuration.refreshInterval || 5) < 5
+                    text: "⚠ " + root.tr("Values under 5 min may cause rate limiting")
+                    font.pixelSize: Kirigami.Theme.smallFont.pixelSize
+                    color: Kirigami.Theme.neutralTextColor
+                    font.italic: true
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                }
+
+                Item { Layout.fillHeight: true }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    height: 1
+                    color: Kirigami.Theme.disabledTextColor
+                    opacity: 0.3
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    PlasmaComponents.Label {
+                        text: root.lastUpdate !== ""
+                            ? root.tr("Updated:") + " " + root.lastUpdate
+                            : root.tr("Loading...")
+                        font.pixelSize: Kirigami.Theme.smallFont.pixelSize
+                        color: Kirigami.Theme.disabledTextColor
+                    }
+                    Item { Layout.fillWidth: true }
+                    PlasmaComponents.Button {
+                        icon.name: "view-refresh"
+                        text: root.tr("Refresh")
+                        onClicked: root.refreshAll()
+                    }
                 }
             }
         }

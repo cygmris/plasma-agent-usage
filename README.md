@@ -1,6 +1,6 @@
 # Agent Usage — KDE Plasma 6 Widget
 
-A KDE Plasma 6 panel widget that shows your **AI coding agent** usage side‑by‑side: **Claude Code**, **OpenAI Codex**, and **Google Gemini CLI** — session/weekly limits, reset countdowns, and per‑model breakdown.
+A KDE Plasma 6 panel widget that shows your **AI coding agent** usage side‑by‑side: **Claude Code**, **OpenAI Codex**, **Google Gemini CLI**, and **xAI grok (Grok Build)** — session/weekly limits, reset countdowns, per‑model breakdown, and spend.
 
 ![Agent Usage on the KDE panel](screenshots/on-panel.png)
 
@@ -14,7 +14,7 @@ A KDE Plasma 6 panel widget that shows your **AI coding agent** usage side‑by�
 
 ## Features
 
-- **Three agents in one widget** — Claude, Codex, Gemini, each toggle‑able.
+- **Four agents in one widget** — Claude, Codex, Gemini, grok, each toggle‑able.
 - **Compact panel** — text / circular ring / vertical bar styles; color‑coded (green `<50%`, yellow `<80%`, red `≥80%`). Agents you aren't logged into are hidden from the panel automatically.
 - **Detailed popup** — per‑agent section: plan badge, each limit window as a progress bar + reset countdown, per‑model rows (Claude Sonnet/Opus).
 - **Rate‑limit self‑healing** (Claude/Codex) — honors `retry-after`, exponential backoff, token‑refresh watch.
@@ -28,12 +28,13 @@ A KDE Plasma 6 panel widget that shows your **AI coding agent** usage side‑by�
 | **Codex** | `GET chatgpt.com/backend-api/wham/usage` | Official, server‑computed %. **ChatGPT‑subscription mode only** (API‑key mode has no usage endpoint). Reads `~/.codex/auth.json`. |
 | **Gemini** | Local request count (default) | **Estimate**: counts today's requests in `~/.gemini` logs ÷ daily tier cap. Requires **python3**. No network, ToS‑safe. |
 | **Gemini** | `retrieveUserQuota` endpoint (opt‑in) | Exact server %, **off by default**. ⚠️ Google forbids third‑party tools reusing the CLI's OAuth — **account‑suspension risk**. Enable only if you accept that. |
+| **grok** | Local spend totals | **Spend, not a quota** — grok has no usage endpoint at all, so there is no percentage to show and none is invented. Sums `turn_completed.usage` in `~/.grok/sessions/**/updates.jsonl` (incrementally, by byte offset). No network. Requires **python3**. |
 
 ## Requirements
 
 - **KDE Plasma 6.0+**
-- The agent CLI(s) you want to track, **installed and logged in** (`claude` / `codex` / `gemini`).
-- **python3** — only for Gemini local request‑counting. Claude and Codex are pure QML, zero dependencies.
+- The agent CLI(s) you want to track, **installed and logged in** (`claude` / `codex` / `gemini` / `grok`).
+- **python3** — for Gemini local request‑counting and grok spend totals. Claude and Codex are pure QML, zero dependencies.
 
 ## Installation
 

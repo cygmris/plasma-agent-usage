@@ -29,6 +29,9 @@
             <default>true</default>
         </entry>
         <!-- Gemini opt-in: use the official retrieveUserQuota endpoint (account-ban risk) -->
+        <entry name="enableGrok" type="Bool">
+            <default>true</default>
+        </entry>
         <entry name="geminiUseEndpoint" type="Bool">
             <label>Use Gemini official quota endpoint (opt-in, ban risk)</label>
             <default>false</default>

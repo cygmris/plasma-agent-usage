@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Chris
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# 聚合 grok CLI（xAI）的本地用量，输出 JSON 给挂件。**零网络请求。**
+#
+# 🔴 为什么是本地聚合而不是查端点：grok 二进制里没有任何 usage/quota 查询
+# 接口（/v1/* 全是推理路径），它自己的 /usage 面板读的也是本地累计。
+# 所以这里不存在「复用 CLI 的 OAuth 去打私有接口」那种 ToS 风险 —— 没有接口可打。
+#
+# 数据源：~/.grok/sessions/**/updates.jsonl 里的 turn_completed 事件，
+# 每条带 usage.costUsdTicks 与 usage.modelUsage。
+# 刻度不是猜的：grok 二进制里写着 "(1 USD = 10^10 ticks)"。
+#
+# 输出契约（见 design.md）：
+#   { ok, account, tierLabel, buckets:[{key,costUsd,tokens,calls}],
+#     models:[{id,costUsd,calls}], scannedBytes }
+#   或 { ok: false, reason: "no-grok" }
+#
+# 环境变量（仅供测试）：GROK_HOME、GROK_USAGE_CACHE。
+
+import json
+import os
+import sys
+from datetime import date, timedelta
+
+# 1 USD = 10^10 ticks —— grok 二进制里的原话，不是推算。
+TICKS_PER_USD = 10_000_000_000
+
+grok_home = os.environ.get("GROK_HOME") or os.path.expanduser("~/.grok")
+cache_path = os.environ.get("GROK_USAGE_CACHE") or os.path.join(
+    os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
+    "plasma-agent-usage",
+    "grok-usage.json",
+)
+
+CACHE_VERSION = 1
+WEEK_DAYS = 7
+
+
+def emit(obj):
+    json.dump(obj, sys.stdout, ensure_ascii=False)
+    sys.stdout.write("\n")
+    sys.exit(0)
+
+
+def account_email():
+    """从 auth.json 取登录邮箱。取不到返回空串——账号标签空着比编一个强。"""
+    try:
+        with open(os.path.join(grok_home, "auth.json"), encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        return ""
+    # 顶层的键是 "<issuer>::<client id>"，会变；只取第一个带 email 的条目。
+    for entry in (data or {}).values():
+        if isinstance(entry, dict) and entry.get("email"):
+            return entry["email"]
+    return ""
+
+
+def load_cache():
+    try:
+        with open(cache_path, encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        return {}
+    if not isinstance(data, dict) or data.get("version") != CACHE_VERSION:
+        # 版本对不上就整份丢掉重扫。留着半份旧格式的账，比重扫 0.5 秒贵得多。
+        return {}
+    files = data.get("files")
+    return files if isinstance(files, dict) else {}
+
+
+def save_cache(files):
+    try:
+        os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+        tmp = cache_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"version": CACHE_VERSION, "files": files}, f)
+        os.replace(tmp, cache_path)
+    except Exception:
+        # 写不进缓存不该让读数失败——下轮全扫而已。
+        pass
+
+
+def empty_day():
+    return {"cost": 0, "tok": 0, "calls": 0, "models": {}}
+
+
+def add_usage(day, usage):
+    """把一条 turn_completed 的 usage 累进某一天。"""
+    day["cost"] += int(usage.get("costUsdTicks") or 0)
+    day["tok"] += int(usage.get("totalTokens") or 0)
+    day["calls"] += int(usage.get("modelCalls") or 0)
+    for model_id, mu in (usage.get("modelUsage") or {}).items():
+        m = day["models"].setdefault(model_id, {"cost": 0, "calls": 0})
+        m["cost"] += int(mu.get("costUsdTicks") or 0)
+        m["calls"] += int(mu.get("modelCalls") or 0)
+
+
+def scan_file(path, entry):
+    """增量读一个 updates.jsonl，返回 (新 entry, 本次读入字节数)。"""
+    try:
+        size = os.stat(path).st_size
+    except OSError:
+        return None, 0
+
+    offset = int(entry.get("offset") or 0)
+    days = entry.get("days") or {}
+    if size < offset:
+        # 文件被截断或换过一个同名的：这一份账不再对得上，整个重扫。
+        # 做减法要求缓存与文件严格同步，一旦不同步就静默出负数或重复计数。
+        offset, days = 0, {}
+    if size == offset:
+        return {"offset": offset, "days": days}, 0
+
+    try:
+        with open(path, "rb") as f:
+            f.seek(offset)
+            chunk = f.read(size - offset)
+    except OSError:
+        return {"offset": offset, "days": days}, 0
+
+    # 追加写的文件随时可能读到写了一半的行：最后一段不以 \n 结尾就是半行，
+    # 丢掉它，并且 offset 只推进到最后一个完整行的末尾，下轮补上。
+    consumed = len(chunk)
+    if not chunk.endswith(b"\n"):
+        cut = chunk.rfind(b"\n")
+        if cut < 0:
+            # 整块都是半行，这轮什么都不算，offset 原地不动。
+            return {"offset": offset, "days": days}, 0
+        chunk = chunk[: cut + 1]
+        consumed = cut + 1
+
+    for raw in chunk.split(b"\n"):
+        if b"turn_completed" not in raw:
+            continue
+        try:
+            evt = json.loads(raw)
+            update = evt["params"]["update"]
+            if update.get("sessionUpdate") != "turn_completed":
+                continue
+            usage = update["usage"]
+            ts = int(evt["timestamp"])
+        except Exception:
+            continue
+        key = date.fromtimestamp(ts).isoformat()
+        add_usage(days.setdefault(key, empty_day()), usage)
+
+    return {"offset": offset + consumed, "days": days}, consumed
+
+
+def find_update_files():
+    root = os.path.join(grok_home, "sessions")
+    out = []
+    for dirpath, _dirnames, filenames in os.walk(root):
+        if "updates.jsonl" in filenames:
+            out.append(os.path.join(dirpath, "updates.jsonl"))
+    return out
+
+
+def main():
+    if not os.path.isdir(grok_home):
+        emit({"ok": False, "reason": "no-grok"})
+
+    files = find_update_files()
+    if not files:
+        emit({"ok": False, "reason": "no-grok"})
+
+    cache = load_cache()
+    fresh = {}
+    scanned = 0
+    for path in files:
+        entry, n = scan_file(path, cache.get(path, {}))
+        if entry is None:
+            continue
+        fresh[path] = entry
+        scanned += n
+    save_cache(fresh)
+
+    today = date.today()
+    week_start = today - timedelta(days=WEEK_DAYS - 1)
+
+    buckets = {k: empty_day() for k in ("today", "week", "total")}
+    week_models = {}
+    for entry in fresh.values():
+        for key, day in (entry.get("days") or {}).items():
+            try:
+                d = date.fromisoformat(key)
+            except ValueError:
+                continue
+            targets = ["total"]
+            if d >= week_start:
+                targets.append("week")
+            if d == today:
+                targets.append("today")
+            for t in targets:
+                b = buckets[t]
+                b["cost"] += day.get("cost", 0)
+                b["tok"] += day.get("tok", 0)
+                b["calls"] += day.get("calls", 0)
+            if d >= week_start:
+                for model_id, m in (day.get("models") or {}).items():
+                    w = week_models.setdefault(model_id, {"cost": 0, "calls": 0})
+                    w["cost"] += m.get("cost", 0)
+                    w["calls"] += m.get("calls", 0)
+
+    emit({
+        "ok": True,
+        "account": account_email(),
+        "tierLabel": "Grok Build",
+        "buckets": [
+            {
+                "key": k,
+                "costUsd": buckets[k]["cost"] / TICKS_PER_USD,
+                "tokens": buckets[k]["tok"],
+                "calls": buckets[k]["calls"],
+            }
+            for k in ("today", "week", "total")
+        ],
+        "models": [
+            {"id": mid, "costUsd": m["cost"] / TICKS_PER_USD, "calls": m["calls"]}
+            for mid, m in sorted(week_models.items(), key=lambda kv: -kv[1]["cost"])
+        ],
+        "scannedBytes": scanned,
+    })
+
+
+if __name__ == "__main__":
+    main()

@@ -13,4 +13,7 @@ cp "$SCRIPT_DIR/metadata.json" "$INSTALL_DIR/"
 echo "Installed to $INSTALL_DIR"
 echo ""
 echo "Restart Plasma to apply changes:"
-echo "  kquitapp6 plasmashell && kstart plasmashell"
+# plasmashell runs under systemd --user with --no-respawn, so `kquitapp6
+# plasmashell` fails with "could not be found using service org.kde.plasmashell"
+# and nothing comes back. Restart the unit instead.
+echo "  systemctl --user restart plasma-plasmashell.service"

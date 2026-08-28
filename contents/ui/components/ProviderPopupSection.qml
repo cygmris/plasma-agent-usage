@@ -29,6 +29,7 @@ ColumnLayout {
     readonly property string st: model ? model.state : Usage.STATE.loading
     readonly property var windows: model && model.windows ? model.windows : []
     readonly property var models: model && model.models ? model.models : []
+    readonly property var stats: model && model.stats ? model.stats : []
     readonly property string plan: model ? (model.plan || "") : ""
     readonly property string displayName: model ? (model.displayName || "") : ""
     readonly property string cliName: model ? (model.id || "") : ""
@@ -254,6 +255,39 @@ ColumnLayout {
                     return ""
                 }
                 visible: text !== ""
+                font.pixelSize: Kirigami.Theme.smallFont.pixelSize
+                color: Kirigami.Theme.disabledTextColor
+            }
+        }
+    }
+
+    // Stats (no denominator -> no progress bar). Used by providers that have
+    // spend/usage numbers but no quota, e.g. grok. Same visibility rule as windows.
+    Repeater {
+        model: (section.st === Usage.STATE.notLoggedIn || section.st === Usage.STATE.error || section.st === Usage.STATE.disabled)
+            ? [] : section.stats
+
+        delegate: ColumnLayout {
+            id: statCol
+            required property var modelData
+            Layout.fillWidth: true
+            spacing: 0
+
+            RowLayout {
+                Layout.fillWidth: true
+                PlasmaComponents.Label {
+                    text: section.tr(statCol.modelData.label)
+                    font.bold: true
+                }
+                Item { Layout.fillWidth: true }
+                PlasmaComponents.Label {
+                    text: statCol.modelData.value
+                    font.bold: true
+                }
+            }
+            PlasmaComponents.Label {
+                visible: (statCol.modelData.sub || "") !== ""
+                text: statCol.modelData.sub
                 font.pixelSize: Kirigami.Theme.smallFont.pixelSize
                 color: Kirigami.Theme.disabledTextColor
             }

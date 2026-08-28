@@ -58,6 +58,19 @@ function makeWindow(key, label, percent, resetAtIso, resetLabel) {
     };
 }
 
+// makeStat(label, value, sub?) — 一行**没有分母**的读数。
+//
+// 🔴 这条通道是为 grok 开的：它没有配额，一个百分比都拿不到。
+// 与其为了套进 makeWindow 的进度条而编一个分母（那就是一个假精确数字），
+// 不如老实只显示读到的值。有分母的用 makeWindow，没有的用这个。
+function makeStat(label, value, sub) {
+    return {
+        label: label,
+        value: value,
+        sub: sub || ""
+    };
+}
+
 function makeModelUsage(label, percent) {
     return {
         label: label,
@@ -75,6 +88,11 @@ function makeModel(id, fields) {
         source: "endpoint",
         windows: [],
         models: [],
+        // stats 是无分母的文本读数（见 makeStat）。既有三家都不填，保持空数组。
+        stats: [],
+        // compact 是面板紧凑态要显示的那一个字符串，供没有百分比的 provider 用。
+        // 空串表示「按 windows 的百分比渲染」，即既有行为。
+        compact: "",
         error: "",
         lastSuccess: 0,
         isStale: false

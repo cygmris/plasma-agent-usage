@@ -17,6 +17,7 @@ KCM.SimpleKCM {
     property bool cfg_enableClaude
     property bool cfg_enableCodex
     property bool cfg_enableGemini
+    property bool cfg_enableGrok
     property bool cfg_geminiUseEndpoint
     property string cfg_geminiProject
     property string cfg_panelLayout
@@ -94,6 +95,11 @@ KCM.SimpleKCM {
             text: tr("Gemini")
             checked: cfg_enableGemini
             onCheckedChanged: cfg_enableGemini = checked
+        }
+        QQC2.CheckBox {
+            text: tr("Grok")
+            checked: cfg_enableGrok
+            onCheckedChanged: cfg_enableGrok = checked
         }
 
         QQC2.CheckBox {

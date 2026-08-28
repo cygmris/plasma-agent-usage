@@ -32,6 +32,7 @@ RowLayout {
     readonly property bool dimmed: state === Usage.STATE.tokenError || state === Usage.STATE.rateLimited
     readonly property bool isStale: model ? model.isStale === true : false
     readonly property var windows: model && model.windows ? model.windows : []
+    readonly property string compact: model && model.compact ? model.compact : ""
     // Show numbers only when ok (or ok-with-error overlay states that still keep last values)
     readonly property bool showNumbers: state === Usage.STATE.ok
         || state === Usage.STATE.tokenError
@@ -85,6 +86,18 @@ RowLayout {
         text: "⚠"
         font.pixelSize: Kirigami.Theme.defaultFont.pixelSize
         color: Kirigami.Theme.negativeTextColor
+    }
+
+    // Compact readout for providers with **no denominator** (grok).
+    // 🔴 环形与竖条不参与：那两种样式画的是「占了多少」，
+    // 没有分母就画不出来；硬套一个满环是在用图形说一句没有依据的话。
+    PlasmaComponents.Label {
+        visible: panelItem.showNumbers && panelItem.windows.length === 0
+            && panelItem.compact !== ""
+        text: panelItem.compact
+        font.pixelSize: Kirigami.Theme.defaultFont.pixelSize
+        font.bold: true
+        opacity: panelItem.itemOpacity()
     }
 
     // Per-window renderer
