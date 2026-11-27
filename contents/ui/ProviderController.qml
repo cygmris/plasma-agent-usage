@@ -33,7 +33,9 @@ Item {
     readonly property alias model: d.model
 
     readonly property int minFetchIntervalMs: 55000
-    readonly property string cachePath: "$HOME/.local/share/plasma-agent-usage-cache.json"
+    // One cache file per provider: a provider's write never touches another's record.
+    property string cacheDir: "$HOME/.local/share/plasma-agent-usage"
+    readonly property string cachePath: cacheDir + "/cache-" + (adapter ? adapter.id : "unknown") + ".json"
 
     QtObject {
         id: d
@@ -229,26 +231,15 @@ Item {
             models: m.models,
             timestamp: Date.now()
         }
-        // Merge into the multi-provider cache file under this provider's id.
-        // We keep an in-memory mirror of the whole file (seeded by cacheReader at
-        // startup) and rewrite the merged object — dependency-free, no jq/python.
-        var pid = m.id
-        controller._cacheMemory[pid] = record
-        var full = JSON.stringify(controller._cacheMemory).replace(/'/g, "'\\''")
-        cacheWriter.connectSource("mkdir -p $(dirname " + controller.cachePath + ") && printf '%s' '" + full + "' > " + controller.cachePath)
+        var full = JSON.stringify(record).replace(/'/g, "'\\''")
+        cacheWriter.connectSource("mkdir -p \"" + controller.cacheDir + "\" && printf '%s' '" + full + "' > \"" + controller.cachePath + "\"")
     }
-
-    // In-memory mirror of the whole cache file (per-provider keyed)
-    property var _cacheMemory: ({})
 
     function _onCacheLoaded(stdout) {
         if (stdout.length <= 2) return
         try {
-            var all = JSON.parse(stdout)
-            controller._cacheMemory = all || {}
-            var pid = controller.adapter ? controller.adapter.id : ""
-            var rec = all[pid]
-            if (!rec) return
+            var rec = JSON.parse(stdout)
+            if (!rec || !controller.adapter || rec.id !== controller.adapter.id) return
             var age = Date.now() - (rec.timestamp || 0)
             if (age >= 86400000) return  // > 24h, ignore
             // Only seed if we don't already have fresh data
@@ -268,7 +259,7 @@ Item {
     }
 
     function loadCache() {
-        cacheReader.connectSource("cat " + controller.cachePath + " 2>/dev/null")
+        cacheReader.connectSource("cat \"" + controller.cachePath + "\" 2>/dev/null")
     }
 
     // ---------- timers ----------

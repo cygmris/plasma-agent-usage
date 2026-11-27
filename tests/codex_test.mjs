@@ -114,6 +114,20 @@ test("parseUsage 200 -> 2 windows, percent/label/resetAt/plan", () => {
     assert.equal(secondary.resetAt, new Date(1781759888 * 1000).toISOString());
 });
 
+// 2026-11 shape: primary_window is the weekly window, no 5h window, limit reached.
+// Real response, identity fields removed.
+const FIXTURE_2026_11 = '{"plan_type":"pro","rate_limit":{"allowed":false,"limit_reached":true,"primary_window":{"used_percent":100,"limit_window_seconds":604800,"reset_after_seconds":566234,"reset_at":1796310283},"secondary_window":null},"code_review_rate_limit":null,"additional_rate_limits":null,"credits":{"has_credits":true,"unlimited":false,"overage_limit_reached":false,"balance":"9255.5752010000"},"rate_limit_reached_type":{"type":"rate_limit_reached","details":"default"}}';
+
+test("parseUsage 2026-11 shape -> ok, single Weekly window at 100%", () => {
+    const m = Codex.parseUsage(200, FIXTURE_2026_11, () => null, CRED);
+    assert.equal(m.state, STATE.ok);
+    assert.equal(m.plan, "Pro");
+    assert.equal(m.windows.length, 1);
+    assert.equal(m.windows[0].label, "Weekly (7d)");
+    assert.equal(m.windows[0].percent, 100);
+    assert.equal(m.windows[0].resetAt, new Date(1796310283 * 1000).toISOString());
+});
+
 test("parseUsage 401 -> tokenError", () => {
     const m = Codex.parseUsage(401, "", () => null, CRED);
     assert.equal(m.state, STATE.tokenError);
