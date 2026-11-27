@@ -25,7 +25,7 @@ A KDE Plasma 6 panel widget that shows your **AI coding agent** usage side‑by�
 | Agent | Source | Notes |
 |---|---|---|
 | **Claude** | `GET api.anthropic.com/api/oauth/usage` | Official, server‑computed %. Reads `~/.claude/.credentials.json`. |
-| **Codex** | `GET chatgpt.com/backend-api/wham/usage` | Official, server‑computed %. **ChatGPT‑subscription mode only** (API‑key mode has no usage endpoint). Reads `~/.codex/auth.json`. |
+| **Codex** | `GET chatgpt.com/backend-api/wham/usage` | Official, server‑computed % (weekly window). Once the week is used up, the popup shows the remaining credits balance, or *Weekly limit Reached* when there are none. **ChatGPT‑subscription mode only** (API‑key mode has no usage endpoint). Reads `~/.codex/auth.json`. |
 | **Gemini** | Local request count (default) | **Estimate**: counts today's requests in `~/.gemini` logs ÷ daily tier cap. Requires **python3**. No network, ToS‑safe. |
 | **Gemini** | `retrieveUserQuota` endpoint (opt‑in) | Exact server %, **off by default**. ⚠️ Google forbids third‑party tools reusing the CLI's OAuth — **account‑suspension risk**. Enable only if you accept that. |
 | **grok** | `~/.grok/logs/unified.jsonl` (server‑computed) | Weekly credit `%` + reset + plan tier, taken from the `billing: fetched credits config` line grok writes locally. Same class of data as Claude's endpoint, just read from disk. ⚠️ **Only refreshes while grok runs** — a reading older than 45 min is labelled on screen. |
