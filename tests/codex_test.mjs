@@ -128,6 +128,47 @@ test("parseUsage 2026-11 shape -> ok, single Weekly window at 100%", () => {
     assert.equal(m.windows[0].resetAt, new Date(1796310283 * 1000).toISOString());
 });
 
+function shape(rateLimit, credits) {
+    return JSON.stringify({ plan_type: "pro", rate_limit: rateLimit, credits: credits });
+}
+const WEEK_FULL = { allowed: false, limit_reached: true,
+    primary_window: { used_percent: 100, limit_window_seconds: 604800, reset_at: 1796310283 }, secondary_window: null };
+const WEEK_OPEN = { allowed: true, limit_reached: false,
+    primary_window: { used_percent: 40, limit_window_seconds: 604800, reset_at: 1796310283 }, secondary_window: null };
+
+test("credits: limit reached + balance -> Credits stat with reached note", () => {
+    const m = Codex.parseUsage(200, FIXTURE_2026_11, () => null, CRED);
+    assert.equal(m.stats.length, 1);
+    assert.equal(m.stats[0].label, "Credits");
+    assert.equal(m.stats[0].value, "9,256");
+    assert.equal(m.stats[0].sub, "Weekly limit reached, using credits");
+});
+
+test("credits: old fixture (has_credits false, not reached) -> no stats", () => {
+    const m = Codex.parseUsage(200, FIXTURE_200, () => null, CRED);
+    assert.equal(m.stats.length, 0);
+});
+
+test("credits: balance but limit not reached -> Credits stat, no note", () => {
+    const m = Codex.parseUsage(200, shape(WEEK_OPEN, { has_credits: true, unlimited: false, balance: "1234.4" }), () => null, CRED);
+    assert.deepEqual([m.stats[0].label, m.stats[0].value, m.stats[0].sub], ["Credits", "1,234", ""]);
+});
+
+test("credits: no credits + limit reached -> Weekly limit Reached stat", () => {
+    const m = Codex.parseUsage(200, shape(WEEK_FULL, { has_credits: false, unlimited: false, balance: "0" }), () => null, CRED);
+    assert.deepEqual([m.stats[0].label, m.stats[0].value], ["Weekly limit", "Reached"]);
+});
+
+test("credits: unlimited -> Credits Unlimited", () => {
+    const m = Codex.parseUsage(200, shape(WEEK_OPEN, { has_credits: true, unlimited: true, balance: "0" }), () => null, CRED);
+    assert.deepEqual([m.stats[0].label, m.stats[0].value], ["Credits", "Unlimited"]);
+});
+
+test("credits: overage limit reached -> note says credit limit reached", () => {
+    const m = Codex.parseUsage(200, shape(WEEK_FULL, { has_credits: true, unlimited: false, overage_limit_reached: true, balance: "5" }), () => null, CRED);
+    assert.equal(m.stats[0].sub, "Credit limit reached");
+});
+
 test("parseUsage 401 -> tokenError", () => {
     const m = Codex.parseUsage(401, "", () => null, CRED);
     assert.equal(m.state, STATE.tokenError);

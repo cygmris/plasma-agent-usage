@@ -120,6 +120,26 @@ function windowFrom(key, raw) {
     );
 }
 
+// "9255.57" -> "9,256" (integer, thousands separator; QML has no reliable toLocaleString)
+function formatBalance(balance) {
+    var n = Number(balance);
+    if (isNaN(n)) return String(balance);
+    return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+// Credits are what Codex spends once the weekly window is used up.
+// Returns a stat, or null when there is nothing worth showing
+// (no credits and the limit is not reached).
+function creditsStat(credits, limitReached) {
+    var c = credits && typeof credits === "object" ? credits : {};
+    var note = c.overage_limit_reached ? "Credit limit reached"
+        : (limitReached ? "Weekly limit reached, using credits" : "");
+    if (c.unlimited) return Usage.makeStat("Credits", "Unlimited", note);
+    if (c.has_credits) return Usage.makeStat("Credits", formatBalance(c.balance), note);
+    if (limitReached) return Usage.makeStat("Weekly limit", "Reached", "No credits left; wait for the reset");
+    return null;
+}
+
 // httpStatus + body + header-getter + credState -> UsageModel
 function parseUsage(httpStatus, responseText, getHeader, credState) {
     var base = { displayName: displayName, plan: "", source: source };
@@ -174,10 +194,14 @@ function parseUsage(httpStatus, responseText, getHeader, credState) {
         }));
     }
 
+    var limitReached = rateLimit.limit_reached === true || rateLimit.allowed === false;
+    var stat = creditsStat(data.credits, limitReached);
+
     return Usage.makeModel(id, Object.assign({}, base, {
         state: Usage.STATE.ok,
         plan: mapPlan(data.plan_type),
         windows: windows,
+        stats: stat ? [stat] : [],
         models: [],
         lastSuccess: Date.now()
     }));

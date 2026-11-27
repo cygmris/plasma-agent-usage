@@ -7,7 +7,8 @@ function make(id, percent) {
         parseCredential: function() { return { ok: true, accessToken: "", plan: "" } },
         parseUsage: function() {
             return Usage.makeModel(id, { state: Usage.STATE.ok, source: "local",
-                windows: [Usage.makeWindow("w", "W", percent, null)] })
+                windows: [Usage.makeWindow("w", "W", percent, null)],
+                stats: [Usage.makeStat("S", "v" + percent, "")] })
         }
     }
 }

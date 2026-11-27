@@ -229,6 +229,8 @@ Item {
             source: m.source,
             windows: m.windows,
             models: m.models,
+            stats: m.stats || [],
+            compact: m.compact || "",
             timestamp: Date.now()
         }
         var full = JSON.stringify(record).replace(/'/g, "'\\''")
@@ -249,6 +251,8 @@ Item {
                 plan: rec.plan || "",
                 windows: rec.windows || [],
                 models: rec.models || [],
+                stats: rec.stats || [],
+                compact: rec.compact || "",
                 state: d.model.state === Usage.STATE.loading ? Usage.STATE.ok : d.model.state,
                 lastSuccess: rec.timestamp || 0,
                 isStale: age > controller.staleThresholdMs

@@ -35,7 +35,7 @@ Item {
             var ok = true
             try {
                 var a = JSON.parse(parts[0]), b = JSON.parse(parts[1])
-                if (a.id !== "alpha" || a.windows[0].percent !== 11) ok = false
+                if (a.id !== "alpha" || a.windows[0].percent !== 11 || a.stats[0].value !== "v11") ok = false
                 if (b.id !== "beta" || b.windows[0].percent !== 22) ok = false
             } catch (e) { ok = false }
             console.warn((ok ? "PASS" : "FAIL") + " cache isolation: " + JSON.stringify(data["stdout"]))
